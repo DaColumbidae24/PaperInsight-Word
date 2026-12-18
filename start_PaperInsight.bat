@@ -4,77 +4,47 @@ title PaperInsight_Launcher
 echo ========================================================
 echo   Checking if PaperInsight is already running...
 echo ========================================================
-tasklist /V /FI "IMAGENAME eq cmd.exe" 2>NUL | findstr /I "PaperInsight-Word Agent" >NUL
+tasklist /V /FI "IMAGENAME eq cmd.exe" 2>NUL | findstr /I /L /C:"PaperInsight-Word Agent" >NUL
 if %ERRORLEVEL% EQU 0 (
     echo [WARNING] PaperInsight-Word is already running. Do not launch duplicates!
     timeout /t 5 >nul
-    exit
+    exit /b 0
 )
 
 echo ========================================================
-echo   Checking CC Switch status...
+echo   Creating a backup...
 echo ========================================================
-tasklist /FI "IMAGENAME eq cc-switch.exe" 2>NUL | find /I "cc-switch.exe" >NUL
-if %ERRORLEVEL% EQU 0 (
-    echo [INFO] CC Switch is already running. Skipping launch.
-) else (
-    tasklist /FI "IMAGENAME eq CC Switch.exe" 2>NUL | find /I "CC Switch.exe" >NUL
-    if %ERRORLEVEL% EQU 0 (
-        echo [INFO] CC Switch is already running. Skipping launch.
-    ) else (
-        echo Starting CC Switch...
-        if exist "%LOCALAPPDATA%\Programs\CC Switch\cc-switch.exe" (
-            start "" "%LOCALAPPDATA%\Programs\CC Switch\cc-switch.exe"
-        ) else if exist "%LOCALAPPDATA%\Programs\CC Switch\CC Switch.exe" (
-            start "" "%LOCALAPPDATA%\Programs\CC Switch\CC Switch.exe"
-        ) else (
-            echo [WARNING] CC Switch executable not found in the default location.
-            echo Please start CC Switch manually before running this script.
-            pause
-            exit
-        )
-        echo Waiting for CC Switch to establish local routing...
-        timeout /t 5 /nobreak >nul
-    )
+cd /d "%~dp0" || exit /b 1
+:: Create a fresh backup directory and reject directory links.
+powershell.exe -NoProfile -NonInteractive -Command ^
+    "$ErrorActionPreference = 'Stop';" ^
+    "$links = [IO.FileAttributes]::ReparsePoint;" ^
+    "if ((Get-Item -LiteralPath . -Force).Attributes -band $links) { exit 1 };" ^
+    "$parent = [IO.Directory]::CreateDirectory((Join-Path $PWD.Path 'Backups'));" ^
+    "if ($parent.Attributes -band $links) { exit 1 };" ^
+    "$name = (Get-Date -Format 'yyyyMMdd_HHmmss_') + [guid]::NewGuid().ToString('N');" ^
+    "$backup = New-Item -ItemType Directory -Path (Join-Path $parent.FullName $name);" ^
+    "if ($backup.Attributes -band $links) { exit 1 };" ^
+    "robocopy.exe . $backup.FullName /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /XD .git Backups Outputs temp __pycache__;" ^
+    "if ($LASTEXITCODE -ge 8) { exit 1 }; exit 0"
+if errorlevel 1 (
+    echo [ERROR] Backup failed. Check directory permissions, links, and available space.
+    exit /b 1
+)
+echo Backup completed.
+
+echo Follow AGENTS.md to process each PDF in Inputs. Skip completed papers unless I request regeneration. Match templates by paper type. Use Codex native vision to inspect the figures and every rendered document page. Extract the original PDF legends independently and cross-check the evidence. Continue authorized local work when verifiable. Ask if classification is ambiguous or additional authorization is needed. Report the Word file and any pending checks for each paper.| clip
+if errorlevel 1 (
+    echo [ERROR] Could not copy the prompt to the clipboard.
+    exit /b 1
 )
 
-echo ========================================================
-echo   Executing safety backup...
-echo ========================================================
-set BACKUP_DIR=%~dp0Backups\%date:~0,4%%date:~5,2%%date:~8,2%_%time:~0,2%%time:~3,2%
-set BACKUP_DIR=%BACKUP_DIR: =0%
-mkdir "%BACKUP_DIR%" 2>nul
-
-robocopy "%~dp0" "%BACKUP_DIR%" /E /XO /R:1 /W:1 /NFL /NDL /NJH /NJS /XD "Backups" "Outputs" "temp" >nul
-if %ERRORLEVEL% LEQ 16 (
-    echo Backup completed.
-) else (
-    echo [WARNING] Backup anomaly occurred (Error Code: %ERRORLEVEL%^), but main process will continue.
-)
-
-echo ========================================================
-echo   Starting Visual Proxy (agent_vision)...
-echo ========================================================
-:: Start the visual proxy in the background so the agent can "see" images.
-start "" /B python -m agent_vision start
-timeout /t 3 /nobreak >nul
-
-echo ========================================================
-echo   Copying standard prompt to clipboard...
-echo ========================================================
-echo Please scan all PDF files in the Inputs folder. Treat each PDF as an independent paper. For each paper: 1. Determine if it is Research or Review, and report which template folder you will use. 2. Check if a Word file with the same name already exists in Outputs. If it exists and I haven't said "force regenerate", SKIP it and mark it as [Completed, Skipped]. 3. Create matching subfolders in Outputs and temp named exactly after the PDF file. 4. After my confirmation, generate the interpretation. The final deliverable MUST be a .docx file placed in Outputs/[PaperName]/. The validation .pdf MUST be placed in temp/[PaperName]/. Never put PDFs in Outputs. 5. Report the results for each paper separately.| clip
-
-echo Prompt copied! Press Ctrl+V and Enter in Codex to start.
-echo ========================================================
-echo   Starting PaperInsight-Word Agent...
-echo ========================================================
-:: Permanent fix for Node.js and codex path issues
+echo Paste the prompt with Ctrl+V in Codex and press Enter.
 set "PATH=%PATH%;C:\Program Files\nodejs;%APPDATA%\npm"
 
 cd /d "%~dp0"
 
 title PaperInsight-Word Agent
 
-:: Use call to ensure execution
 call "%APPDATA%\npm\codex.cmd"
 pause
